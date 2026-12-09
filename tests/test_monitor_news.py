@@ -146,10 +146,75 @@ def test_translate_reports_alternate_request_failure():
     with (
         patch("monitor_news.GoogleTranslator") as mock_cls,
         patch("monitor_news.requests.get", side_effect=requests.Timeout()),
+        patch(
+            "monitor_news._translate_with_mymemory",
+            side_effect=monitor_news.TranslationError("MyMemory failed"),
+        ),
     ):
         mock_cls.return_value.translate.side_effect = TooManyRequests()
         with pytest.raises(monitor_news.TranslationError):
             monitor_news.translate_to_english("Hallo")
+
+
+def test_translate_falls_back_to_mymemory_when_google_is_rate_limited():
+    response = MagicMock()
+    response.json.return_value = {
+        "responseStatus": 200,
+        "responseData": {"translatedText": "Hello &amp; welcome"},
+    }
+    with (
+        patch("monitor_news.GoogleTranslator") as mock_cls,
+        patch(
+            "monitor_news.requests.get",
+            side_effect=[_make_http_error(429), response],
+        ) as mock_get,
+    ):
+        mock_cls.return_value.translate.side_effect = TooManyRequests()
+        assert monitor_news.translate_to_english("Hallo & willkommen") == (
+            "Hello & welcome"
+        )
+    assert mock_get.call_args_list[1].kwargs["params"] == {
+        "q": "Hallo & willkommen",
+        "langpair": "de|en",
+    }
+
+
+def test_mymemory_splits_long_multibyte_text_and_preserves_whitespace():
+    text = ("  Grüße Welt\n\n" * 100) + ("ä" * 300)
+    queries = []
+
+    def get_translation(url, *, params, timeout):
+        assert url == monitor_news.MYMEMORY_API_URL
+        assert timeout == monitor_news.REQUEST_TIMEOUT
+        query = params["q"]
+        assert len(query.encode("utf-8")) <= monitor_news.MYMEMORY_MAX_BYTES
+        queries.append(query)
+        response = MagicMock()
+        response.json.return_value = {
+            "responseStatus": 200,
+            "responseData": {"translatedText": query},
+        }
+        return response
+
+    with patch("monitor_news.requests.get", side_effect=get_translation):
+        assert monitor_news._translate_with_mymemory(text) == text
+    assert len(queries) > 1
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"responseStatus": 429, "responseData": {"translatedText": "quota exceeded"}},
+        {"responseStatus": 200, "responseData": {"translatedText": ""}},
+        {"responseStatus": 200},
+    ],
+)
+def test_mymemory_rejects_error_and_invalid_responses(data):
+    response = MagicMock()
+    response.json.return_value = data
+    with patch("monitor_news.requests.get", return_value=response):
+        with pytest.raises(monitor_news.TranslationError):
+            monitor_news._translate_with_mymemory("Hallo")
 
 
 # ---------------------------------------------------------------------------
@@ -571,3 +636,32 @@ def test_main_does_not_send_or_save_when_translation_fails():
             monitor_news.main()
     mock_telegram.assert_not_called()
     mock_save.assert_not_called()
+
+
+def test_main_sends_and_saves_when_google_is_rate_limited():
+    item = {"title": "Nachricht", "snippet": "Hallo", "link": "https://x.com"}
+    response = MagicMock()
+    response.json.return_value = {
+        "responseStatus": 200,
+        "responseData": {"translatedText": "English"},
+    }
+
+    def get_translation(url, **kwargs):
+        if url == monitor_news.GOOGLE_TRANSLATE_API_URL:
+            raise _make_http_error(429)
+        assert url == monitor_news.MYMEMORY_API_URL
+        return response
+
+    with (
+        patch("monitor_news.fetch_news", return_value=[item]),
+        patch("monitor_news.load_last_seen", return_value={}),
+        patch("monitor_news.GoogleTranslator") as mock_cls,
+        patch("monitor_news.requests.get", side_effect=get_translation),
+        patch("monitor_news.send_telegram_messages") as mock_telegram,
+        patch("monitor_news.save_last_seen") as mock_save,
+    ):
+        mock_cls.return_value.translate.side_effect = TooManyRequests()
+        monitor_news.main(preview=False)
+
+    assert "English" in mock_telegram.call_args.args[1]
+    mock_save.assert_called_once_with(item)

@@ -19,7 +19,7 @@ Automatically monitors the [Alpine Adventure news page](https://www.alpine-adven
 |---|---|
 | **Website scraping** | Fetches the news page and extracts the latest item (title, snippet, link). |
 | **Change detection** | Compares the latest item against `data/last_seen.json` to avoid duplicate notifications. |
-| **Translation** | Translates the German title and snippet to English using Google Translate (via `deep-translator`). |
+| **Translation** | Translates the German title and snippet to English using Google Translate, with a MyMemory fallback. |
 | **Telegram notification** | Sends a formatted HTML message to a Telegram chat. |
 | **Scheduled automation** | Runs every 6 hours via GitHub Actions `cron`. Manual runs are also supported. |
 
@@ -70,7 +70,7 @@ This resolves all dependencies and creates an isolated environment under `.pixi/
 pixi run -e dev test
 ```
 
-All 25 tests mock external I/O, so they run fully offline and require no Telegram token or internet access.
+The tests mock external I/O, so they run fully offline and require no Telegram token or internet access.
 
 ### 5. Run the monitor script locally
 
@@ -107,9 +107,10 @@ pixi run monitor
 When run via GitHub Actions, the state is cached between runs so duplicate notifications are avoided.
 
 If Google Translate's usual endpoint fails or returns no result, the monitor tries
-an alternate Google Translate endpoint. If both fail, the workflow fails without
-sending or recording the update, so the next run can try again. Both endpoints
-are unofficial and can be rate-limited.
+an alternate Google endpoint, then MyMemory. Long MyMemory requests are split to
+respect its 500-byte query limit. These services can be rate-limited; if all fail,
+the workflow fails without sending or recording the update, so the next run can
+try again.
 
 An update already recorded in the GitHub Actions `last-seen-` caches will not be
 resent automatically. To resend it after deploying a fix, delete those caches in
