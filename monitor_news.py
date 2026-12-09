@@ -54,6 +54,8 @@ RETRY_DELAY = 2  # seconds to wait between retries
 # HTTP status codes for permanent client errors that should not be retried.
 _NO_RETRY_STATUS_CODES = {400, 401, 403, 404, 405, 410}
 GOOGLE_TRANSLATE_API_URL = "https://translate.googleapis.com/translate_a/single"
+MYMEMORY_API_URL = "https://api.mymemory.translated.net/get"
+MYMEMORY_MAX_BYTES = 500
 
 logging.basicConfig(
     level=logging.INFO,
@@ -262,8 +264,46 @@ class TranslationError(Exception):
     """Raised when a translation cannot be obtained."""
 
 
+def _translate_with_mymemory(text: str) -> str:
+    """Translate using MyMemory, respecting its 500-byte query limit."""
+    parts = []
+    while text:
+        chunk = text.encode("utf-8")[:MYMEMORY_MAX_BYTES].decode(
+            "utf-8", errors="ignore"
+        )
+        if len(chunk) < len(text):
+            spaces = list(re.finditer(r"\s+", chunk))
+            if spaces and spaces[-1].start() > 0:
+                chunk = chunk[: spaces[-1].start()]
+        text = text[len(chunk) :]
+        match = re.fullmatch(r"(\s*)(.*?)(\s*)", chunk, re.DOTALL)
+        assert match is not None
+        leading, content, trailing = match.groups()
+        if not content:
+            parts.append(chunk)
+            continue
+
+        try:
+            response = requests.get(
+                MYMEMORY_API_URL,
+                params={"q": content, "langpair": "de|en"},
+                timeout=REQUEST_TIMEOUT,
+            )
+            response.raise_for_status()
+            data = response.json()
+            if data["responseStatus"] != 200:
+                raise ValueError(f"MyMemory response status: {data['responseStatus']}")
+            translation = data["responseData"]["translatedText"]
+            if not isinstance(translation, str) or not translation.strip():
+                raise ValueError("Empty or invalid translation")
+        except (requests.RequestException, ValueError, TypeError, KeyError) as exc:
+            raise TranslationError("MyMemory translation failed") from exc
+        parts.append(leading + html.unescape(translation) + trailing)
+    return "".join(parts)
+
+
 def translate_to_english(text: str) -> str:
-    """Translate *text* from German to English using Google Translate."""
+    """Translate *text* from German to English, falling back to MyMemory."""
     if not text:
         return text
     try:
@@ -308,7 +348,10 @@ def translate_to_english(text: str) -> str:
         IndexError,
         KeyError,
     ) as exc:
-        raise TranslationError("Google Translate alternate endpoint failed") from exc
+        logger.warning(
+            "Google Translate alternate endpoint failed: %s; trying MyMemory.", exc
+        )
+        return _translate_with_mymemory(text)
 
 
 def translate_long_text(text: str, max_chunk_size: int = 4500) -> str:
