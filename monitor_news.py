@@ -150,9 +150,7 @@ def fetch_news(url: str = NEWS_URL) -> list[dict]:
         except requests.HTTPError as exc:
             status_code = exc.response.status_code if exc.response is not None else None
             if status_code in _NO_RETRY_STATUS_CODES:
-                logger.error(
-                    "HTTP %s error (not retrying): %s", status_code, exc
-                )
+                logger.error("HTTP %s error (not retrying): %s", status_code, exc)
                 raise
             if attempt < MAX_RETRIES:
                 logger.warning(
@@ -164,9 +162,7 @@ def fetch_news(url: str = NEWS_URL) -> list[dict]:
                 )
                 time.sleep(RETRY_DELAY)
             else:
-                logger.error(
-                    "HTTP error after %d attempts: %s", MAX_RETRIES, exc
-                )
+                logger.error("HTTP error after %d attempts: %s", MAX_RETRIES, exc)
                 raise
         except requests.RequestException as exc:
             if attempt < MAX_RETRIES:
@@ -179,9 +175,7 @@ def fetch_news(url: str = NEWS_URL) -> list[dict]:
                 )
                 time.sleep(RETRY_DELAY)
             else:
-                logger.error(
-                    "Network error after %d attempts: %s", MAX_RETRIES, exc
-                )
+                logger.error("Network error after %d attempts: %s", MAX_RETRIES, exc)
                 raise
 
     soup = BeautifulSoup(response.text, "html.parser")
