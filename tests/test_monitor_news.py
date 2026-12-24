@@ -371,9 +371,14 @@ def test_fetch_news_parses_articles():
     mock_resp.text = _SAMPLE_HTML
     mock_resp.raise_for_status.return_value = None
 
-    with patch("monitor_news.requests.get", return_value=mock_resp):
+    with patch("monitor_news.requests.get", return_value=mock_resp) as mock_get:
         items = monitor_news.fetch_news("https://example.com/news")
 
+    mock_get.assert_called_once_with(
+        "https://example.com/news",
+        headers=monitor_news.NEWS_REQUEST_HEADERS,
+        timeout=monitor_news.REQUEST_TIMEOUT,
+    )
     assert len(items) == 2
     assert items[0]["title"] == "Breaking News"
     assert items[0]["snippet"] == "Something happened."

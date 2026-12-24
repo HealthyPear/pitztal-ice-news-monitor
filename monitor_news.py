@@ -51,6 +51,16 @@ REQUEST_TIMEOUT = 30  # seconds
 MAX_RETRIES = 3  # maximum number of fetch attempts
 RETRY_DELAY = 2  # seconds to wait between retries
 
+NEWS_REQUEST_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
+}
+
 # HTTP status codes for permanent client errors that should not be retried.
 _NO_RETRY_STATUS_CODES = {400, 401, 403, 404, 405, 410}
 GOOGLE_TRANSLATE_API_URL = "https://translate.googleapis.com/translate_a/single"
@@ -146,7 +156,11 @@ def fetch_news(url: str = NEWS_URL) -> list[dict]:
     logger.info("Fetching news from %s", url)
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            response = requests.get(url, timeout=REQUEST_TIMEOUT)
+            response = requests.get(
+                url,
+                headers=NEWS_REQUEST_HEADERS,
+                timeout=REQUEST_TIMEOUT,
+            )
             response.raise_for_status()
             break
         except requests.HTTPError as exc:
